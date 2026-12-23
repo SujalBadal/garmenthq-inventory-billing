@@ -3,6 +3,10 @@ export function validateEnvironment(env = process.env) {
   if (jwtSecret.length < 32 || /replace_with|change_me|example_secret/i.test(jwtSecret)) {
     throw new Error("JWT_SECRET must be replaced with a random secret of at least 32 characters.");
   }
+  const otpSecret = env.OTP_SECRET || "";
+  if (otpSecret.length < 32 || /replace_with|change_me|example_secret/i.test(otpSecret)) {
+    throw new Error("OTP_SECRET must be replaced with a random secret of at least 32 characters.");
+  }
 
   const cookieSameSite = (env.COOKIE_SAME_SITE || "lax").toLowerCase();
   if (!["strict", "lax", "none"].includes(cookieSameSite)) throw new Error("COOKIE_SAME_SITE must be strict, lax, or none.");

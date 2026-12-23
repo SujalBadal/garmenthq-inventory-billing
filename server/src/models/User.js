@@ -11,9 +11,18 @@ const userSchema = new mongoose.Schema({
   role: { type: String, enum: ["superAdmin", "shopOwner"], default: "shopOwner", required: true },
   shopId: { type: mongoose.Schema.Types.ObjectId, ref: "Shop", default: null },
   isActive: { type: Boolean, default: true },
+  // Existing users without this field remain trusted; new shop registrations set it to false.
+  emailVerified: { type: Boolean, default: true },
+  emailVerifiedAt: { type: Date, default: null },
   tokenVersion: { type: Number, default: 0, select: false },
-  passwordResetTokenHash: { type: String, select: false },
-  passwordResetExpiresAt: { type: Date, select: false }
+  signupOtpHash: { type: String, select: false },
+  signupOtpExpiresAt: { type: Date, select: false },
+  signupOtpAttempts: { type: Number, default: 0, select: false },
+  signupOtpLastSentAt: { type: Date, select: false },
+  passwordResetOtpHash: { type: String, select: false },
+  passwordResetOtpExpiresAt: { type: Date, select: false },
+  passwordResetOtpAttempts: { type: Number, default: 0, select: false },
+  passwordResetOtpLastSentAt: { type: Date, select: false }
 }, { timestamps: true });
 
 userSchema.pre("save", async function hashPassword() {

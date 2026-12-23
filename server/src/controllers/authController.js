@@ -1,12 +1,16 @@
-import crypto from "node:crypto";
+import bcrypt from "bcryptjs";
 import mongoose from "mongoose";
 import jwt from "jsonwebtoken";
 import User from "../models/User.js";
 import Shop from "../models/Shop.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { authCookieName, clearAuthCookie, createAuthToken, setAuthCookie } from "../utils/authToken.js";
+import { createOtp, hashOtp, isValidOtp, OTP_MAX_ATTEMPTS, OTP_RESEND_COOLDOWN_MS, OTP_TTL_MS, otpMatches } from "../utils/otp.js";
+import { sendOtpEmail } from "../utils/sendEmail.js";
 
 const genericResetMessage = "If an account exists for that email, password reset instructions will be sent.";
+const genericSignupOtpMessage = "If this account can be verified, a verification code will be sent.";
+const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function badRequest(message) {
   const error = new Error(message);
@@ -21,12 +25,41 @@ function publicUser(user) {
     email: user.email,
     role: user.role,
     shopId: user.shopId,
-    isActive: user.isActive
+    isActive: user.isActive,
+    emailVerified: user.emailVerified !== false
   };
 }
 
 function issueSession(res, user) {
   setAuthCookie(res, createAuthToken(user));
+}
+
+function conflict(message) {
+  const error = new Error(message);
+  error.statusCode = 409;
+  return error;
+}
+
+async function deliverOtp(user, otp, purpose) {
+  try {
+    await sendOtpEmail(user.email, otp, purpose);
+    return true;
+  } catch {
+    // Never log the address, OTP, or SMTP error; callers keep the response safe.
+    return false;
+  }
+}
+
+function clearSignupOtp(userId, otpHash) {
+  return User.updateOne({ _id: userId, signupOtpHash: otpHash }, {
+    $unset: { signupOtpHash: 1, signupOtpExpiresAt: 1, signupOtpAttempts: 1, signupOtpLastSentAt: 1 }
+  });
+}
+
+function clearResetOtp(userId, otpHash) {
+  return User.updateOne({ _id: userId, passwordResetOtpHash: otpHash }, {
+    $unset: { passwordResetOtpHash: 1, passwordResetOtpExpiresAt: 1, passwordResetOtpAttempts: 1, passwordResetOtpLastSentAt: 1 }
+  });
 }
 
 export const registerShopkeeper = asyncHandler(async (req, res) => {
@@ -36,7 +69,7 @@ export const registerShopkeeper = asyncHandler(async (req, res) => {
   }
   if (password.length < 8) throw badRequest("Password must be at least 8 characters long.");
   if (Buffer.byteLength(password, "utf8") > 72) throw badRequest("Password must be 72 UTF-8 bytes or fewer.");
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) throw badRequest("Enter a valid email address.");
+  if (!emailPattern.test(email.trim())) throw badRequest("Enter a valid email address.");
   if (await User.exists({ email: email.trim().toLowerCase() })) {
     const error = new Error("An account with this email already exists.");
     error.statusCode = 409;
@@ -46,14 +79,23 @@ export const registerShopkeeper = asyncHandler(async (req, res) => {
   const session = await mongoose.startSession();
   let createdUser;
   let createdShop;
+  const otp = createOtp();
+  const now = new Date();
   try {
     await session.withTransaction(async () => {
+      const userId = new mongoose.Types.ObjectId();
       const [user] = await User.create([{
+        _id: userId,
         name: name.trim(),
         email: email.trim().toLowerCase(),
         password,
         role: "shopOwner",
-        shopId: null
+        shopId: null,
+        emailVerified: false,
+        signupOtpHash: hashOtp("signup", userId, otp),
+        signupOtpExpiresAt: new Date(now.getTime() + OTP_TTL_MS),
+        signupOtpAttempts: 0,
+        signupOtpLastSentAt: now
       }], { session });
       const [shop] = await Shop.create([{
         shopName: shopName.trim(),
@@ -68,17 +110,93 @@ export const registerShopkeeper = asyncHandler(async (req, res) => {
       createdUser = user;
       createdShop = shop;
     });
+  } catch (error) {
+    if (error.code === 11000) throw conflict("An account with this email already exists.");
+    throw error;
   } finally {
     await session.endSession();
   }
 
-  issueSession(res, createdUser);
+  const delivered = await deliverOtp(createdUser, otp, "signup");
+  if (!delivered) await clearSignupOtp(createdUser._id, createdUser.signupOtpHash);
   res.status(201).json({
     success: true,
-    message: "Registration received. Your shop is pending approval.",
-    user: publicUser(createdUser),
+    message: delivered ? "Registration received. Check your email to verify the account before signing in." : "Your account was created, but the verification email could not be sent. Use resend after email delivery is available.",
+    verificationRequired: true,
+    emailDeliveryPending: !delivered,
+    email: createdUser.email,
     shop: { id: createdShop._id, shopName: createdShop.shopName, status: createdShop.status }
   });
+});
+
+export const sendSignupOtp = asyncHandler(async (req, res) => {
+  const email = typeof req.body.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  if (!emailPattern.test(email)) return res.json({ success: true, message: genericSignupOtpMessage });
+  const user = await User.findOne({ email }).select("+emailVerified +signupOtpHash +signupOtpExpiresAt +signupOtpAttempts +signupOtpLastSentAt");
+  if (!user || user.emailVerified === true || user.role !== "shopOwner") {
+    return res.json({ success: true, message: genericSignupOtpMessage });
+  }
+
+  const now = new Date();
+  const otp = createOtp();
+  const otpHash = hashOtp("signup", user._id, otp);
+  const cutoff = new Date(now.getTime() - OTP_RESEND_COOLDOWN_MS);
+  const updated = await User.findOneAndUpdate({
+    _id: user._id,
+    emailVerified: false,
+    $or: [{ signupOtpLastSentAt: { $exists: false } }, { signupOtpLastSentAt: { $lte: cutoff } }]
+  }, { $set: {
+    signupOtpHash: otpHash,
+    signupOtpExpiresAt: new Date(now.getTime() + OTP_TTL_MS),
+    signupOtpAttempts: 0,
+    signupOtpLastSentAt: now
+  } }, { new: true }).select("email");
+  if (!updated) {
+    const error = new Error("Please wait before requesting another verification code.");
+    error.statusCode = 429;
+    throw error;
+  }
+
+  if (!await deliverOtp(updated, otp, "signup")) {
+    await clearSignupOtp(updated._id, otpHash);
+    const error = new Error("Email delivery is temporarily unavailable. Please try again later.");
+    error.statusCode = 503;
+    throw error;
+  }
+  res.json({ success: true, message: "If this account can be verified, a verification code will be sent." });
+});
+
+export const verifySignupOtp = asyncHandler(async (req, res) => {
+  const email = typeof req.body.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  const { otp } = req.body;
+  if (!emailPattern.test(email) || !isValidOtp(otp)) throw badRequest("Enter the email address and six-digit verification code.");
+  const user = await User.findOne({ email, role: "shopOwner", emailVerified: false })
+    .select("+signupOtpHash +signupOtpExpiresAt +signupOtpAttempts");
+  const now = new Date();
+  if (!user || !user.signupOtpHash || !user.signupOtpExpiresAt || user.signupOtpExpiresAt <= now || user.signupOtpAttempts >= OTP_MAX_ATTEMPTS) {
+    if (user?._id && user.signupOtpExpiresAt && user.signupOtpExpiresAt <= now) await clearSignupOtp(user._id, user.signupOtpHash);
+    throw badRequest("The verification code is invalid or expired. Request a new code and try again.");
+  }
+  const candidateHash = hashOtp("signup", user._id, otp);
+  if (!otpMatches(user.signupOtpHash, candidateHash)) {
+    const attempt = await User.findOneAndUpdate({ _id: user._id, signupOtpHash: user.signupOtpHash, signupOtpAttempts: { $lt: OTP_MAX_ATTEMPTS } }, { $inc: { signupOtpAttempts: 1 } }, { new: true }).select("+signupOtpAttempts");
+    if (attempt?.signupOtpAttempts >= OTP_MAX_ATTEMPTS) {
+      await User.updateOne({ _id: user._id, signupOtpHash: user.signupOtpHash }, { $unset: { signupOtpHash: 1, signupOtpExpiresAt: 1, signupOtpAttempts: 1 } });
+    }
+    throw badRequest("The verification code is invalid or expired. Request a new code and try again.");
+  }
+  const verified = await User.findOneAndUpdate({
+    _id: user._id,
+    emailVerified: false,
+    signupOtpHash: user.signupOtpHash,
+    signupOtpExpiresAt: { $gt: now },
+    signupOtpAttempts: { $lt: OTP_MAX_ATTEMPTS }
+  }, {
+    $set: { emailVerified: true, emailVerifiedAt: now },
+    $unset: { signupOtpHash: 1, signupOtpExpiresAt: 1, signupOtpAttempts: 1, signupOtpLastSentAt: 1 }
+  }, { new: true }).select("name email role shopId isActive");
+  if (!verified) throw badRequest("The verification code is invalid or expired. Request a new code and try again.");
+  res.json({ success: true, message: "Email verified. You can now sign in.", email: verified.email });
 });
 
 export const login = asyncHandler(async (req, res) => {
@@ -101,6 +219,12 @@ export const login = asyncHandler(async (req, res) => {
   if (!user.isActive) {
     const error = new Error("This account is inactive.");
     error.statusCode = 403;
+    throw error;
+  }
+  if (user.role === "shopOwner" && user.emailVerified === false) {
+    const error = new Error("Verify your email before signing in.");
+    error.statusCode = 403;
+    error.authCode = "EMAIL_NOT_VERIFIED";
     throw error;
   }
 
@@ -131,39 +255,61 @@ export const getCurrentUser = asyncHandler(async (req, res) => {
 
 export const forgotPassword = asyncHandler(async (req, res) => {
   const email = typeof req.body.email === "string" ? req.body.email.trim().toLowerCase() : "";
-  if (email) {
-    const user = await User.findOne({ email }).select("+passwordResetTokenHash +passwordResetExpiresAt");
+  if (emailPattern.test(email)) {
+    const user = await User.findOne({ email }).select("+passwordResetOtpLastSentAt");
     if (user) {
-      const resetToken = crypto.randomBytes(32).toString("hex");
-      user.passwordResetTokenHash = crypto.createHash("sha256").update(resetToken).digest("hex");
-      user.passwordResetExpiresAt = new Date(Date.now() + 30 * 60 * 1000);
-      await user.save();
-      // Email delivery is intentionally left for the mail-service phase; never return the raw token here.
+      const now = new Date();
+      const cutoff = new Date(now.getTime() - OTP_RESEND_COOLDOWN_MS);
+      const otp = createOtp();
+      const otpHash = hashOtp("password-reset", user._id, otp);
+      const updated = await User.findOneAndUpdate({
+        _id: user._id,
+        $or: [{ passwordResetOtpLastSentAt: { $exists: false } }, { passwordResetOtpLastSentAt: { $lte: cutoff } }]
+      }, { $set: {
+        passwordResetOtpHash: otpHash,
+        passwordResetOtpExpiresAt: new Date(now.getTime() + OTP_TTL_MS),
+        passwordResetOtpAttempts: 0,
+        passwordResetOtpLastSentAt: now
+      } }, { new: true }).select("email");
+      if (updated && !await deliverOtp(updated, otp, "password-reset")) await clearResetOtp(updated._id, otpHash);
     }
   }
   res.json({ success: true, message: genericResetMessage });
 });
 
 export const resetPassword = asyncHandler(async (req, res) => {
-  const { token, newPassword } = req.body;
-  if (typeof token !== "string" || typeof newPassword !== "string" || newPassword.length < 8 || Buffer.byteLength(newPassword, "utf8") > 72) {
-    throw badRequest("A reset token and a new password of 8 to 72 UTF-8 bytes are required.");
+  const email = typeof req.body.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  const { otp, newPassword } = req.body;
+  if (!emailPattern.test(email) || !isValidOtp(otp) || typeof newPassword !== "string" || newPassword.length < 8 || Buffer.byteLength(newPassword, "utf8") > 72) {
+    throw badRequest("Enter a valid email, six-digit code, and a password of 8 to 72 UTF-8 bytes.");
   }
-  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
-  const user = await User.findOne({
-    passwordResetTokenHash: tokenHash,
-    passwordResetExpiresAt: { $gt: new Date() }
-  }).select("+passwordResetTokenHash +passwordResetExpiresAt +tokenVersion");
-  if (!user) {
-    const error = new Error("This password reset token is invalid or expired.");
-    error.statusCode = 400;
-    throw error;
+  const user = await User.findOne({ email }).select("+passwordResetOtpHash +passwordResetOtpExpiresAt +passwordResetOtpAttempts");
+  const now = new Date();
+  const invalidReset = () => badRequest("The reset code is invalid or expired. Request a new code and try again.");
+  if (!user || !user.passwordResetOtpHash || !user.passwordResetOtpExpiresAt || user.passwordResetOtpExpiresAt <= now || user.passwordResetOtpAttempts >= OTP_MAX_ATTEMPTS) {
+    if (user?._id && user.passwordResetOtpExpiresAt && user.passwordResetOtpExpiresAt <= now) await clearResetOtp(user._id, user.passwordResetOtpHash);
+    throw invalidReset();
   }
-  user.password = newPassword;
-  user.passwordResetTokenHash = undefined;
-  user.passwordResetExpiresAt = undefined;
-  user.tokenVersion += 1;
-  await user.save();
+  const candidateHash = hashOtp("password-reset", user._id, otp);
+  if (!otpMatches(user.passwordResetOtpHash, candidateHash)) {
+    const attempt = await User.findOneAndUpdate({ _id: user._id, passwordResetOtpHash: user.passwordResetOtpHash, passwordResetOtpAttempts: { $lt: OTP_MAX_ATTEMPTS } }, { $inc: { passwordResetOtpAttempts: 1 } }, { new: true }).select("+passwordResetOtpAttempts");
+    if (attempt?.passwordResetOtpAttempts >= OTP_MAX_ATTEMPTS) {
+      await User.updateOne({ _id: user._id, passwordResetOtpHash: user.passwordResetOtpHash }, { $unset: { passwordResetOtpHash: 1, passwordResetOtpExpiresAt: 1, passwordResetOtpAttempts: 1 } });
+    }
+    throw invalidReset();
+  }
+  const passwordHash = await bcrypt.hash(newPassword, 12);
+  const result = await User.updateOne({
+    _id: user._id,
+    passwordResetOtpHash: user.passwordResetOtpHash,
+    passwordResetOtpExpiresAt: { $gt: now },
+    passwordResetOtpAttempts: { $lt: OTP_MAX_ATTEMPTS }
+  }, {
+    $set: { password: passwordHash },
+    $unset: { passwordResetOtpHash: 1, passwordResetOtpExpiresAt: 1, passwordResetOtpAttempts: 1, passwordResetOtpLastSentAt: 1 },
+    $inc: { tokenVersion: 1 }
+  });
+  if (result.modifiedCount !== 1) throw invalidReset();
   clearAuthCookie(res);
   res.json({ success: true, message: "Password changed. Please log in again." });
 });

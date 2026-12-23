@@ -21,6 +21,7 @@ export function errorHandler(error, _req, res, _next) {
   res.status(statusCode).json({
     success: false,
     message,
+    ...(error.authCode ? { code: error.authCode } : {}),
     ...(process.env.NODE_ENV === "development" ? { stack: error.stack } : {})
   });
 }
