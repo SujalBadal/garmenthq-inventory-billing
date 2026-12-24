@@ -252,3 +252,16 @@ body{color:var(--color-text);background:var(--color-canvas)}
   .logout-button,.shop-signout{padding:8px}.detail-actions,.profile-edit-actions{width:100%;flex-wrap:wrap}.detail-actions .button,.profile-edit-actions .button{flex:1}
 }
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+
+/* Email verification and password recovery forms */
+.auth-flow-card{width:min(480px,100%)}
+.auth-flow-brand{margin-bottom:25px;padding:0}
+.login-forgot-row{display:flex;justify-content:flex-end;margin-top:10px;font-size:11px}
+.login-forgot-row a,.login-verification-link a,.otp-resend-button{color:var(--color-primary);font-weight:700}
+.login-forgot-row a:hover,.login-verification-link a:hover,.otp-resend-button:hover:not(:disabled){color:var(--color-primary-hover);text-decoration:underline}
+.login-verification-link{margin-top:6px}
+.otp-resend-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:18px;color:var(--color-muted);font-size:11px}
+.otp-resend-button{padding:5px 0;border:0;background:transparent;font:inherit}
+.otp-resend-button:disabled{color:#9ba6b3;cursor:not-allowed;text-decoration:none}
+.auth-flow-card .register-intro strong{overflow-wrap:anywhere;color:var(--color-ink)}
+@media(max-width:480px){.otp-resend-row{align-items:flex-start;flex-direction:column}.auth-flow-brand{margin-bottom:20px}}

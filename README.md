@@ -36,7 +36,7 @@ Create the server environment file:
 Copy-Item server\.env.example server\.env
 ```
 
-Edit `server/.env` and set a working MongoDB URI and a random `JWT_SECRET` of at least 32 characters. Configure the admin seed credentials. Add Cloudinary credentials to enable image uploads. Keep `.env` private; it is ignored by Git.
+Edit `server/.env` and set a working MongoDB URI, a random `JWT_SECRET`, and a separate random `OTP_SECRET` (both at least 32 characters). Configure the admin seed credentials. To enable email OTP, set `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USER`, and `EMAIL_PASS`. Add Cloudinary credentials to enable image uploads. Keep `.env` private; it is ignored by Git.
 
 Create the frontend environment file:
 
@@ -101,6 +101,8 @@ The API base path is `/api`.
 - `/shop` — authenticated shopkeeper dashboard, profile, categories, products, invoices, and reports
 - `/products/search` and `/products/:productId` — shop-scoped product lookup
 - `/billing/scan` and `/billing/checkout` — QR lookup and checkout
+- `/auth/send-signup-otp`, `/auth/verify-signup-otp`, and `/auth/resend-signup-otp` — shopkeeper signup email verification
+- `/auth/forgot-password` and `/auth/reset-password` — email OTP password reset
 
 Most endpoints require the HTTP-only authentication cookie. Shopkeeper business endpoints require an approved shop; admin endpoints require the Super Admin role.
 
@@ -118,3 +120,5 @@ npm run build
 ## Environment variables
 
 See [`server/.env.example`](server/.env.example) and [`client/.env.example`](client/.env.example) for the full variable names and safe placeholders. Never commit real database credentials, JWT secrets, admin passwords, or Cloudinary keys.
+
+For Gmail, enable 2-Step Verification on the sending Google account, create an App Password, and use that generated password as `EMAIL_PASS`. Do not use the account's regular Google password.

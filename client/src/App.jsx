@@ -23,6 +23,8 @@ import ShopRegistrationPage from "./pages/ShopRegistrationPage.jsx";
 import ShopStatusPage from "./pages/ShopStatusPage.jsx";
 import AccessPage from "./pages/AccessPage.jsx";
 import NotFoundPage from "./pages/NotFoundPage.jsx";
+import VerifyEmail from "./pages/VerifyEmail.jsx";
+import ForgotPassword from "./pages/ForgotPassword.jsx";
 
 function HomeRedirect() {
   const { user, shop, loading, sessionExpired } = useAuth();
@@ -44,6 +46,8 @@ export default function App() {
     <Route path="/" element={<HomeRedirect/>}/>
     <Route path="/login" element={<LoginPage/>}/>
     <Route path="/register" element={<ShopRegistrationPage/>}/>
+    <Route path="/verify-email" element={<VerifyEmail/>}/>
+    <Route path="/forgot-password" element={<ForgotPassword/>}/>
     <Route path="/unauthorized" element={<AccessPage/>}/>
     <Route path="/forbidden" element={<AccessPage forbidden/>}/>
     <Route element={<AdminRoute/>}><Route path="/admin" element={<AdminLayout/>}>
