@@ -48,7 +48,7 @@ export default function Products() {
   return <section className="products-page">
     <div className="products-intro"><div><p className="muted-overline">YOUR INVENTORY</p><p>Manage product details and stock for this shop.</p></div><Link className="button button-primary" to="/shop/products/new">＋ Add product</Link></div>
     {error && <div role="alert" aria-live="assertive" className="alert alert-error">{error}</div>}
-    <div className="product-filter-panel"><label className="taxonomy-search product-search"><span>⌕</span><input value={searchText} onChange={event => setSearchText(event.target.value)} placeholder="Search by product name or ID" aria-label="Search products"/></label>
+    <div className="product-filter-panel"><label className="taxonomy-search product-search"><span>⌕</span><input value={searchText} onChange={event => setSearchText(event.target.value)} placeholder="Search by name or SAR number" aria-label="Search products by name or SAR number"/></label>
       <label className="product-category-filter"><span>Category</span><select value={categoryId} onChange={event => setFilter("categoryId", event.target.value)}><option value="">All categories</option>{categories.map(category => <option key={category._id} value={category._id}>{category.name}</option>)}</select></label>
       <label className="low-stock-toggle"><input type="checkbox" checked={lowStock} onChange={event => setFilter("lowStock", event.target.checked ? "true" : "")}/><span>Low stock only</span></label>
       <span className="products-total">{pagination.total} product{pagination.total === 1 ? "" : "s"}</span>

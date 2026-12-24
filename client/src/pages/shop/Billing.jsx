@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import api from "../../services/api.js";
+import { parseProductQr } from "../../utils/productQr.js";
 
 const money = value => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(Number(value) || 0);
 
@@ -50,9 +51,15 @@ export default function Billing() {
   }, [cart]);
 
   const scanProductId = useCallback(async rawValue => {
-    const productId = String(rawValue || "").trim();
     setScanning(false); setScanLoading(true); setScanError(""); setScannedProduct(null);
     try {
+      const parsed = parseProductQr(rawValue);
+      if (!parsed) { setScanError("This QR code does not contain a GarmentHQ product ID."); return; }
+      let productId = parsed.lookupId;
+      if (parsed.isDocumentId) {
+        const { data } = await api.get(`/products/${encodeURIComponent(parsed.lookupId)}`);
+        productId = data.product.productId;
+      }
       const { data } = await api.post("/billing/scan", { productId });
       setScannedProduct(data.product); setScanQuantity("1");
     } catch (err) { setScanError(err.response?.data?.message || "Could not find this product in your shop."); }

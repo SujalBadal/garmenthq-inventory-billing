@@ -9,6 +9,10 @@ import { cloudinaryConfigured, deleteProductImage, uploadProductImage } from "..
 
 const lowStockLimit = 5;
 
+function createProductQr(productId) {
+  return QRCode.toDataURL(productId, { errorCorrectionLevel: "M", margin: 1, width: 320 });
+}
+
 function requestError(message, statusCode = 400) {
   const error = new Error(message);
   error.statusCode = statusCode;
@@ -112,6 +116,8 @@ export const getProduct = asyncHandler(async (req, res) => {
   const product = await Product.findOne(filter)
     .select("+imagePublicId").populate("categoryId", "name").populate("subcategoryId", "name").lean();
   if (!product) throw requestError("Product was not found for this shop.", 404);
+  // Older records may contain a previous QR format. Always display the SAR number.
+  product.qrCode = await createProductQr(product.productId);
   res.json({ success: true, product: safeProduct(product) });
 });
 
@@ -134,7 +140,7 @@ export const createProduct = asyncHandler(async (req, res) => {
     await session.withTransaction(async () => {
       const sequence = await nextProductSequence(shopId, session);
       const productId = `SAR-${String(sequence).padStart(6, "0")}`;
-      const qrCode = await QRCode.toDataURL(productId, { errorCorrectionLevel: "M", margin: 1, width: 320 });
+      const qrCode = await createProductQr(productId);
       const [product] = await Product.create([{
         shopId, productId, name, categoryId, subcategoryId,
         purchasePrice, sellingPrice, qty, rackLocation,

@@ -265,3 +265,4 @@ body{color:var(--color-text);background:var(--color-canvas)}
 .otp-resend-button:disabled{color:#9ba6b3;cursor:not-allowed;text-decoration:none}
 .auth-flow-card .register-intro strong{overflow-wrap:anywhere;color:var(--color-ink)}
 @media(max-width:480px){.otp-resend-row{align-items:flex-start;flex-direction:column}.auth-flow-brand{margin-bottom:20px}}
+
