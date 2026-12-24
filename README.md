@@ -122,3 +122,17 @@ npm run build
 See [`server/.env.example`](server/.env.example) and [`client/.env.example`](client/.env.example) for the full variable names and safe placeholders. Never commit real database credentials, JWT secrets, admin passwords, or Cloudinary keys.
 
 For Gmail, enable 2-Step Verification on the sending Google account, create an App Password, and use that generated password as `EMAIL_PASS`. Do not use the account's regular Google password.
+
+
+## 🌐 Live Deployment
+
+| Service | URL |
+|---|---|
+| **Frontend (Live Website)** | [https://garmenthq-inventory-billing-1.onrender.com](https://garmenthq-inventory-billing-1.onrender.com) |
+| **Backend API** | [https://garmenthq-inventory-billing.onrender.com](https://garmenthq-inventory-billing.onrender.com) |
+| **Backend API Base URL** | `https://garmenthq-inventory-billing.onrender.com/api` |
+| **Backend Health Check** | [https://garmenthq-inventory-billing.onrender.com/api/health](https://garmenthq-inventory-billing.onrender.com/api/health) |
+
+**Hosting:** Render  
+**Database:** MongoDB Atlas
+
